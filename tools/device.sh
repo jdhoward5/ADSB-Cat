@@ -76,7 +76,7 @@ flash() {
 monitor() {
   printf 'Opening the remote serial monitor. Press Control-] to exit.\n'
   ssh -t "${REMOTE_HOST}" \
-    "'${REMOTE_PYTHON}' -m serial.tools.miniterm '${SERIAL_PORT}' 115200 --rts 0 --dtr 0"
+    "'${REMOTE_PYTHON}' -m serial.tools.miniterm '${SERIAL_PORT}' 115200 --rts 0 --dtr 0 -e"
 }
 
 usage() {
