@@ -256,7 +256,7 @@ void setupCat() {
     pinMode(BUTTON_PIN, INPUT_PULLUP);
 
     pixels.begin();
-    pixels.setBrightness(32);
+    pixels.setBrightness(255);
     pixels.clear();
     pixels.show();
 
