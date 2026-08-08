@@ -12,6 +12,9 @@ constexpr uint8_t LED_PIN = D1;       // GPIO5
 constexpr uint8_t LED_COUNT = 5;
 constexpr uint8_t BUTTON_PIN = D3;    // GPIO0, active low
 constexpr unsigned long SIGNAL_TIMEOUT_MS = 5000;
+constexpr unsigned long SMOOTHING_INTERVAL_MS = 50;
+constexpr float SMOOTHING_FACTOR = 0.08f;
+constexpr float SMOOTHING_SNAP_DB = 0.05f;
 constexpr size_t COMMAND_BUFFER_SIZE = 32;
 
 Adafruit_NeoPixel pixels(
@@ -25,19 +28,48 @@ enum class DisplayMode {
     Signal
 };
 
+enum class SignalBand {
+    Weak,
+    Moderate,
+    Strong,
+    VeryStrong,
+    Extreme
+};
+
 struct CatState {
     DisplayMode mode;
-    float rssi;
-    unsigned long lastUpdate;
+    float targetRssi;
+    float displayedRssi;
+    unsigned long lastSignalUpdate;
+    unsigned long lastSmoothingUpdate;
 };
 
 CatState catState{
     DisplayMode::Idle,
     -100.0f,
+    -100.0f,
+    0,
     0
 };
 
 bool displayDirty = true;
+
+SignalBand signalBandForRssi(float rssi) {
+    if (rssi < -28.0f) {
+        return SignalBand::Weak;
+    }
+    if (rssi < -20.0f) {
+        return SignalBand::Moderate;
+    }
+    if (rssi < -13.0f) {
+        return SignalBand::Strong;
+    }
+    if (rssi < -8.0f) {
+        return SignalBand::VeryStrong;
+    }
+
+    return SignalBand::Extreme;
+}
 
 // Send one RGB color to every pixel in the lamp.
 void showColor(uint8_t red, uint8_t green, uint8_t blue) {
@@ -52,8 +84,10 @@ void showColor(uint8_t red, uint8_t green, uint8_t blue) {
 void handleCommand(const char* command) {
     if (std::strcmp(command, "IDLE") == 0) {
         catState.mode = DisplayMode::Idle;
-        catState.rssi = -100.0f;
-        catState.lastUpdate = 0;
+        catState.targetRssi = -100.0f;
+        catState.displayedRssi = -100.0f;
+        catState.lastSignalUpdate = 0;
+        catState.lastSmoothingUpdate = 0;
         displayDirty = true;
 
         Serial.println("OK IDLE");
@@ -79,10 +113,19 @@ void handleCommand(const char* command) {
             return;
         }
 
+        const unsigned long now = millis();
+
+        // Show the first signal immediately. Later readings become smoothing
+        // targets so a noisy receiver does not rapidly cross color thresholds.
+        if (catState.mode != DisplayMode::Signal) {
+            catState.displayedRssi = parsedRssi;
+            catState.lastSmoothingUpdate = now;
+            displayDirty = true;
+        }
+
         catState.mode = DisplayMode::Signal;
-        catState.rssi = parsedRssi;
-        catState.lastUpdate = millis();
-        displayDirty = true;
+        catState.targetRssi = parsedRssi;
+        catState.lastSignalUpdate = now;
 
         Serial.printf("OK RSSI %.1f\n", parsedRssi);
         return;
@@ -138,13 +181,41 @@ void updateState() {
         return;
     }
 
-    unsigned long age = millis() - catState.lastUpdate;
+    unsigned long age = millis() - catState.lastSignalUpdate;
     if (age >= SIGNAL_TIMEOUT_MS) {
         catState.mode = DisplayMode::Idle;
-        catState.rssi = -100.0f;
+        catState.targetRssi = -100.0f;
+        catState.displayedRssi = -100.0f;
+        catState.lastSmoothingUpdate = 0;
         displayDirty = true;
 
         Serial.println("STATE IDLE timeout");
+    }
+}
+
+// Move the displayed RSSI toward the latest receiver reading without blocking.
+void updateSignalSmoothing() {
+    if (catState.mode != DisplayMode::Signal) {
+        return;
+    }
+
+    const unsigned long now = millis();
+    if (now - catState.lastSmoothingUpdate < SMOOTHING_INTERVAL_MS) {
+        return;
+    }
+
+    catState.lastSmoothingUpdate = now;
+
+    const SignalBand previousBand = signalBandForRssi(catState.displayedRssi);
+    const float difference = catState.targetRssi - catState.displayedRssi;
+    if (std::fabs(difference) <= SMOOTHING_SNAP_DB) {
+        catState.displayedRssi = catState.targetRssi;
+    } else {
+        catState.displayedRssi += difference * SMOOTHING_FACTOR;
+    }
+
+    if (signalBandForRssi(catState.displayedRssi) != previousBand) {
+        displayDirty = true;
     }
 }
 
@@ -156,16 +227,24 @@ void renderDisplay() {
 
     if (catState.mode == DisplayMode::Idle) {
         showColor(100, 0, 150);
-    } else if (catState.rssi < -28.0f) {
-        showColor(0, 0, 255);
-    } else if (catState.rssi < -20.0f) {
-        showColor(0, 180, 255);
-    } else if (catState.rssi < -13.0f) {
-        showColor(0, 255, 40);
-    } else if (catState.rssi < -8.0f) {
-        showColor(255, 100, 0);
     } else {
-        showColor(255, 0, 0);
+        switch (signalBandForRssi(catState.displayedRssi)) {
+            case SignalBand::Weak:
+                showColor(0, 0, 255);
+                break;
+            case SignalBand::Moderate:
+                showColor(0, 180, 255);
+                break;
+            case SignalBand::Strong:
+                showColor(0, 255, 40);
+                break;
+            case SignalBand::VeryStrong:
+                showColor(255, 100, 0);
+                break;
+            case SignalBand::Extreme:
+                showColor(255, 0, 0);
+                break;
+        }
     }
 
     displayDirty = false;
@@ -187,5 +266,6 @@ void setupCat() {
 void updateCat() {
     readSerialCommands();
     updateState();
+    updateSignalSmoothing();
     renderDisplay();
 }
