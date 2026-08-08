@@ -1,0 +1,9 @@
+.pio/
+.vscode/
+.DS_Store
+
+# Full flash images may contain saved Wi-Fi credentials and device configuration.
+backups/
+
+# Locally staged firmware artifacts.
+*.bin
