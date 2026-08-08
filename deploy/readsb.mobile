@@ -1,0 +1,7 @@
+# readsb configuration for the portable ADSB-Cat receiver.
+# The fixed gain keeps RSSI values comparable for the lamp's color thresholds.
+
+RECEIVER_OPTIONS="--device 00000001 --device-type rtlsdr --gain 40.2 --ppm 0"
+DECODER_OPTIONS="--write-json-every 1"
+NET_OPTIONS=""
+JSON_OPTIONS="--json-location-accuracy 0 --range-outline-hours 0.25"
