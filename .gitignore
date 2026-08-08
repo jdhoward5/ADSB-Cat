@@ -2,6 +2,10 @@
 .vscode/
 .DS_Store
 
+# Python
+.venv/
+bridge/__pycache__/
+
 # Full flash images may contain saved Wi-Fi credentials and device configuration.
 backups/
 
